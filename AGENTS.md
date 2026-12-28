@@ -65,7 +65,11 @@ For a 0.2 mm nozzle pass `--nozzle 0.2`. That one flag sets the whole coherent p
 layer height, groove depth, curvature threshold, speeds); changing only the width would produce a
 groove the printer cannot draw.
 
-Diameter must fit the bed with 6 mm to spare. A 250 mm disc needs a 256 mm bed.
+Diameter must fit the bed with 6 mm to spare. A 250 mm disc needs a 256 mm bed. The bed is read
+from the template (`printable_area`, narrowed by `extruder_printable_area` on a two nozzle printer
+such as the H2D, so the disc goes where both nozzles reach), and the CLI prints the largest disc it
+allows. Nothing larger than a 12 inch record (302 mm) is accepted, since no turntable takes it.
+`--ams-slot` is P1S only; on other printers use `--color-change`.
 
 ## Generating
 

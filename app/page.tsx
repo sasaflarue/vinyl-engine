@@ -316,6 +316,7 @@ export default function Page() {
           <div>
             <label>{t("diameter")}</label>
             <select value={mode === "quick" ? 170 : diameter} disabled={mode === "quick"} onChange={(e) => setDiameter(Number(e.target.value))}>
+              {(template?.info.maxDiameterMm ?? 0) >= 300 && <option value={300}>{t("diameter300")}</option>}
               <option value={250}>{t("diameter250")}</option>
               <option value={200}>{t("diameter200")}</option>
               <option value={170}>{t("diameter170")}</option>

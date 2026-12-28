@@ -37,6 +37,7 @@ export const STRINGS = {
   loaded: "Loaded",
   dropOther: "(drop another file to change it)",
   diameter: "Diameter",
+  diameter300: "300 mm, a full 12 inch record (needs a bed of 306 mm, such as the H2D)",
   diameter250: "250 mm, a full 256 mm bed",
   diameter200: "200 mm, quicker",
   diameter170: "170 mm, shortest print",

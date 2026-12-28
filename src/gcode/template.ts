@@ -2,6 +2,7 @@
 // .gcode.3mf (Eksport -> Export plate sliced file). Bierzemy z niego naglowek (start G-code
 // drukarki: leveling, purge, temperatury) i stopke (koniec: wylaczenie grzania, parkowanie).
 import { strFromU8, unzipSync } from "fflate";
+import type { Rect } from "../record/layout";
 
 export type Template = { entries: Record<string, Uint8Array>; gcodeName: string; gcode: string };
 
@@ -33,12 +34,12 @@ export function patchLayerCount(header: string, layers: number): string {
  * layer lands too high or too low. The area is replaced with the disc's bounding box plus a
  * margin, clipped to the bed.
  */
-export function patchLevelingArea(header: string, cx: number, cy: number, radiusMm: number, bedMm: number): string {
+export function patchLevelingArea(header: string, cx: number, cy: number, radiusMm: number, bed: Rect): string {
   const margin = 5;
-  const x0 = Math.max(0, Math.floor(cx - radiusMm - margin));
-  const y0 = Math.max(0, Math.floor(cy - radiusMm - margin));
-  const x1 = Math.min(bedMm, Math.ceil(cx + radiusMm + margin));
-  const y1 = Math.min(bedMm, Math.ceil(cy + radiusMm + margin));
+  const x0 = Math.max(bed[0], Math.floor(cx - radiusMm - margin));
+  const y0 = Math.max(bed[1], Math.floor(cy - radiusMm - margin));
+  const x1 = Math.min(bed[2], Math.ceil(cx + radiusMm + margin));
+  const y1 = Math.min(bed[3], Math.ceil(cy + radiusMm + margin));
   return header.replace(/^(\s*)G29 A X[\d.]+ Y[\d.]+ I[\d.]+ J[\d.]+(.*)$/m, `$1G29 A X${x0} Y${y0} I${x1 - x0} J${y1 - y0}$2`);
 }
 
@@ -71,15 +72,23 @@ export function patchHeaderStats(header: string, m: PrintMeta): string {
     .replace(/^; max_z_height: .*$/m, `; max_z_height: ${m.maxZ.toFixed(2)}`);
 }
 
+/** Whether the header has the probing line patchLevelingArea rewrites. Without it the printer
+ *  probes whatever the template's start G-code says, which may be only the cube. */
+export function hasLevelingArea(header: string): boolean {
+  return /^\s*G29 A X[\d.]+ Y[\d.]+ I[\d.]+ J[\d.]+/m.test(header);
+}
+
 /**
  * A template sliced with a 0.4 mm nozzle profile declares that nozzle. With any other nozzle the
  * printer compares "; nozzle_diameter" against the nozzle that is installed and refuses to print,
  * so this rewrites the declared nozzle and layer height. The start G-code itself (the purge
- * line) is left alone, since it is only a purge.
+ * line) is left alone, since it is only a purge. A two nozzle printer declares one value per
+ * nozzle ("0.4,0.2"); that line is kept as it is, since only the user knows which nozzle is which
+ * (printerErrors checks the requested nozzle is one of them).
  */
 export function patchNozzle(header: string, nozzleMm: number, layerHeightMm: number): string {
   return header
-    .replace(/^; nozzle_diameter = .*$/m, `; nozzle_diameter = ${nozzleMm}`)
+    .replace(/^; nozzle_diameter = (.*)$/m, (line, v: string) => (v.includes(",") ? line : `; nozzle_diameter = ${nozzleMm}`))
     .replace(/^; layer_height = .*$/m, `; layer_height = ${layerHeightMm}`)
     .replace(/^; first_layer_height = .*$/m, `; first_layer_height = ${layerHeightMm}`);
 }

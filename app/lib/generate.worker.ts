@@ -3,6 +3,7 @@ import { normalizePeak } from "@/src/audio/dsp";
 import { playbackPreview, prepareSignal } from "@/src/audio/prepare";
 import { packGcode3mfBytes } from "@/src/gcode/pack3mf";
 import { disableSpaghettiDetector, patchLayerCount, patchLevelingArea, patchNozzle, readTemplateBytes, splitGcode, type PrintMeta, type Template } from "@/src/gcode/template";
+import { printerErrors, printerFromGcode, printerParams } from "@/src/gcode/printer";
 import { calibrationProgram, matrixRings, melodyProgram, QUICK_RING_DEFS, radiusAtSec, smokeProgram, withRadii } from "@/src/programs";
 import { alignOffset, buildProfile, measureBlocksAuto } from "@/src/analysis/calibrate";
 import { MULTITONE_FREQS } from "@/src/audio/multitone";
@@ -18,7 +19,7 @@ const FALLBACK = { header: "; no printer template\nM83\nG90\n", footer: "M104 S0
 function headerFooter(tpl: Template | null, p: RecordParams, layers: number, noSpaghetti: boolean) {
   if (!tpl) return FALLBACK;
   const { header, footer } = splitGcode(tpl.gcode);
-  let h = patchLevelingArea(patchLayerCount(header, layers), p.centerX, p.centerY, p.diameterMm / 2, p.bedMm);
+  let h = patchLevelingArea(patchLayerCount(header, layers), p.centerX, p.centerY, p.diameterMm / 2, p.bedArea);
   h = patchNozzle(h, p.nozzleMm, p.layerHeightMm);
   if (noSpaghetti) h = disableSpaghettiDetector(h);
   return { header: h, footer };
@@ -58,10 +59,12 @@ function runModel(req: WorkerRequest, p: RecordParams, signal: Float32Array, tit
 }
 
 function run(req: WorkerRequest): WorkerResult {
-  const p: RecordParams = withOverrides(DEFAULT_PARAMS, req.overrides);
-  const errors = validate(p);
-  if (errors.length) throw new Error(errors.join("; "));
   const tpl = req.templateBytes ? readTemplateBytes(req.templateBytes) : null;
+  // A 3MF solid is placed by the user's slicer, so only G-code takes the template's bed.
+  const printer = tpl && req.format !== "model" ? printerFromGcode(tpl.gcode) : null;
+  const p: RecordParams = withOverrides(DEFAULT_PARAMS, { ...(printer ? printerParams(printer) : {}), ...req.overrides });
+  const errors = [...validate(p), ...(printer ? printerErrors(p, printer) : [])];
+  if (errors.length) throw new Error(errors.join("; "));
 
   if (req.mode === "matrix" || req.mode === "quick") {
     const rings = matrixRings(p, req.mode === "quick" ? QUICK_RING_DEFS : undefined);

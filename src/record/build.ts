@@ -42,7 +42,8 @@ function changeColor(w: GcodeWriter, p: RecordParams, z: number): void {
   if (p.amsSlot > 0) {
     emitToolChange(w, { slot: p.amsSlot, z, nozzleTempC: 220, flushVolumeMm3: p.flushVolumeMm3, retractToolchangeMm: 2 });
   } else {
-    w.colorChangePause();
+    // Park in the back left corner of the bed, which is X20 Y240 on a P1S.
+    w.colorChangePause(p.bedArea[0] + 20, p.bedArea[3] - 16);
   }
 }
 

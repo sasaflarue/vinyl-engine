@@ -12,7 +12,8 @@ import { TUNES, tuneById } from "./audio/melody";
 import { buildRecordMesh, MESH_DEFAULTS, meshMaxDurationSec, meshNozzleProfile, meshPitchMm, type MeshParams } from "./mesh/record-mesh";
 import { write3mf } from "./mesh/write3mf";
 import { packGcode3mf, readTemplate } from "./gcode/template-node";
-import { disableSpaghettiDetector, patchLayerCount, patchLevelingArea, patchNozzle, splitGcode, type PrintMeta, type Template } from "./gcode/template";
+import { disableSpaghettiDetector, hasLevelingArea, patchLayerCount, patchLevelingArea, patchNozzle, splitGcode, type PrintMeta, type Template } from "./gcode/template";
+import { maxDiscMm, printerErrors, printerFromGcode, printerParams, type PrinterInfo } from "./gcode/printer";
 import { buildRecordGcode, buildRingsGcode } from "./record/build";
 import { DEFAULT_PARAMS, lowpassForRpm, maxDurationSec, nozzleProfile, trackableHz, validate, withOverrides, type RecordParams } from "./record/layout";
 import { calibProgram, calibrationProgram, matrixRings, melodyProgram, QUICK_RING_DEFS, radiusAtSec, smokeProgram, withRadii, type Segment } from "./programs";
@@ -34,8 +35,24 @@ const { positionals, values } = parseArgs({
   },
 });
 
+let cachedTemplate: { tpl: Template; printer: PrinterInfo | null } | null = null;
+
+/** The template is read once: params() needs its bed, headerFooter() its start and end G-code. */
+function template(): { tpl: Template; printer: PrinterInfo | null } | null {
+  if (!values.template) return null;
+  if (!cachedTemplate) {
+    const tpl = readTemplate(values.template);
+    cachedTemplate = { tpl, printer: printerFromGcode(tpl.gcode) };
+  }
+  return cachedTemplate;
+}
+
 function params(): RecordParams {
-  const o: Partial<RecordParams> = typeof values.nozzle === "string" ? { ...nozzleProfile(Number(values.nozzle)) } : {};
+  const printer = template()?.printer ?? null;
+  const o: Partial<RecordParams> = {
+    ...(printer ? printerParams(printer) : {}),
+    ...(typeof values.nozzle === "string" ? nozzleProfile(Number(values.nozzle)) : {}),
+  };
   const num = (k: keyof typeof values, f: keyof RecordParams) => {
     const v = values[k];
     if (typeof v === "string") (o as Record<string, unknown>)[f] = Number(v);
@@ -61,8 +78,12 @@ function params(): RecordParams {
     if (DEFAULT_PARAMS.landMinMm < need) o.landMinMm = Math.ceil(need * 100) / 100;
   }
   const p = withOverrides(DEFAULT_PARAMS, o);
-  const errors = validate(p);
+  const errors = [...validate(p), ...(printer ? printerErrors(p, printer) : [])];
   if (errors.length) { console.error("Invalid parameters:\n - " + errors.join("\n - ")); process.exit(2); }
+  if (printer) {
+    const [x0, y0, x1, y1] = printer.area;
+    console.log(`printer: ${printer.model}, nozzle ${printer.nozzlesMm.join(" + ")} mm, disc area X${x0}-${x1} Y${y0}-${y1}, largest disc ${maxDiscMm(printer)} mm`);
+  }
   return p;
 }
 
@@ -70,9 +91,10 @@ function headerFooter(p: RecordParams, layers: number): { tpl: Template | null; 
   if (!values.template) {
     return { tpl: null, header: "; no template\nM83\nG90\n", footer: "M104 S0\nM140 S0\nM84\n" };
   }
-  const tpl = readTemplate(values.template);
+  const { tpl } = template()!;
   const { header, footer } = splitGcode(tpl.gcode);
-  let h = patchLevelingArea(patchLayerCount(header, layers), p.centerX, p.centerY, p.diameterMm / 2, p.bedMm);
+  if (!hasLevelingArea(header)) console.warn("NOTE: the template has no \"G29 A X Y I J\" line, so the bed probing area could not be set to the disc. Watch the first layer.");
+  let h = patchLevelingArea(patchLayerCount(header, layers), p.centerX, p.centerY, p.diameterMm / 2, p.bedArea);
   h = patchNozzle(h, p.nozzleMm, p.layerHeightMm);
   if (values["no-spaghetti"]) h = disableSpaghettiDetector(h);
   return { tpl, header: h, footer };
