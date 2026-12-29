@@ -3,8 +3,14 @@ import type { DecorStyle } from "../gcode/decor";
 // Disc parameters and everything derived from them. All units are mm, s, Hz.
 // The defaults are the measured values for a Bambu Lab P1S, 0.4 mm nozzle, PLA.
 
+/** An axis aligned rectangle on the bed: x0, y0, x1, y1. */
+export type Rect = [number, number, number, number];
+
+/** A 12 inch LP is 302 mm across; no ordinary turntable platter or tonearm takes a larger disc. */
+export const MAX_DISC_MM = 302;
+
 export type RecordParams = {
-  diameterMm: number;       // disc diameter (P1S bed is 256, so 250 is the practical maximum)
+  diameterMm: number;       // disc diameter (P1S bed is 256, so 250 is the practical maximum there)
   holeMm: number;           // spindle hole (an AT-LP120X spindle is 7.2 mm); PLA shrinks holes by
                             // about 0.2 mm, hence 7.5
   outerGrooveR: number;     // radius where the lead-in starts
@@ -80,7 +86,10 @@ export type RecordParams = {
   filamentDiameterMm: number;
   centerX: number;
   centerY: number;
-  bedMm: number;
+  /** The part of the bed the nozzle can print on. A template overrides it (see gcode/printer.ts). */
+  bedArea: Rect;
+  /** Areas inside bedArea the printer will not print on, such as the P1S corner by the purge chute. */
+  bedExcludeAreas: Rect[];
 };
 
 export const DEFAULT_PARAMS: RecordParams = {
@@ -93,7 +102,7 @@ export const DEFAULT_PARAMS: RecordParams = {
   grooveSpeedMmS: 20, baseSpeedMmS: 200, firstLayerSpeedMmS: 50, firstLayerWidthMm: 0.5,
   pointSpacingMm: 0.2, landPointSpacingMm: 0.6, simplifyTolMm: 0.004, baseSimplifyTolMm: 0.03,
   colorChange: false, amsSlot: 0, flushVolumeMm3: 175, decorLayers: 1, decorStyle: "rings", labelText: [], labelTextHeightMm: 7, watermark: "",
-  filamentDiameterMm: 1.75, centerX: 128, centerY: 128, bedMm: 256,
+  filamentDiameterMm: 1.75, centerX: 128, centerY: 128, bedArea: [0, 0, 256, 256], bedExcludeAreas: [],
 };
 
 /**
@@ -182,13 +191,28 @@ export function maxDurationSec(p: RecordParams): number {
   return (musicTurns(p) * 60) / p.rpm;
 }
 
+/** The largest disc that fits the bed area around the current centre, with 3 mm to spare. */
+export function maxDiscOnBed(p: Pick<RecordParams, "bedArea" | "centerX" | "centerY">): number {
+  const [x0, y0, x1, y1] = p.bedArea;
+  const r = Math.min(p.centerX - x0, x1 - p.centerX, p.centerY - y0, y1 - p.centerY) - 3;
+  return Math.min(MAX_DISC_MM, Math.floor(2 * r));
+}
+
 export function validate(p: RecordParams): string[] {
   const e: string[] = [];
   // The decoration is a relief on top of the base, not a second disc: above two layers it starts
   // to compete with the groove walls for height and can catch the stylus.
   if (p.decorLayers < 0 || p.decorLayers > 2) e.push(`decorLayers ${p.decorLayers} outside the range 0..2`);
   if (p.decorLayers > p.wallLayers) e.push(`decorLayers ${p.decorLayers} > wallLayers ${p.wallLayers}`);
-  if (p.diameterMm > p.bedMm - 6) e.push(`diameterMm ${p.diameterMm} > bed ${p.bedMm} - 6`);
+  const r = p.diameterMm / 2, [bx0, by0, bx1, by1] = p.bedArea;
+  if (p.centerX - r < bx0 + 3 || p.centerX + r > bx1 - 3 || p.centerY - r < by0 + 3 || p.centerY + r > by1 - 3) {
+    e.push(`diameterMm ${p.diameterMm} does not fit the bed area ${bx1 - bx0}x${by1 - by0} with 3 mm to spare (largest is ${maxDiscOnBed(p)})`);
+  }
+  for (const [x0, y0, x1, y1] of p.bedExcludeAreas) {
+    const dx = Math.max(x0 - p.centerX, 0, p.centerX - x1), dy = Math.max(y0 - p.centerY, 0, p.centerY - y1);
+    if (Math.hypot(dx, dy) < r + 1) e.push(`the disc overlaps the excluded bed area ${x0},${y0} to ${x1},${y1}`);
+  }
+  if (p.diameterMm > MAX_DISC_MM) e.push(`diameterMm ${p.diameterMm} > ${MAX_DISC_MM}, larger than a 12 inch record, which is the most a turntable takes`);
   // The groove wall plus the seam scatter has to fit inside the edge of the disc.
   if (p.outerGrooveR > p.diameterMm / 2 - 1.5) e.push(`outerGrooveR ${p.outerGrooveR} is too close to the edge of the disc`);
   if (p.leadInTurns < 1) e.push(`leadInTurns ${p.leadInTurns} < 1, with less than one turn the stylus can land straight in the music`);

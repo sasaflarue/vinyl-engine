@@ -1,16 +1,19 @@
 // Reading the profile out of a template, so the user is told straight away whether their sliced
 // file matches what the geometry assumes (a P1S, 0.4 mm nozzle, 0.2 mm layers).
 import { strFromU8, unzipSync } from "fflate";
+import { maxDiscMm, printerFromGcode } from "@/src/gcode/printer";
 
 export type TemplateInfo = {
   printer: string; nozzleMm: number | null; layerMm: number | null; filament: string; bed: string;
+  /** The largest disc the template's bed takes; 250 for a P1S. */
+  maxDiameterMm: number;
   warnings: string[];
 };
 
 export function templateInfo(bytes: Uint8Array): TemplateInfo {
   const entries = unzipSync(bytes);
   const cfg = entries["Metadata/project_settings.config"];
-  const info: TemplateInfo = { printer: "?", nozzleMm: null, layerMm: null, filament: "?", bed: "?", warnings: [] };
+  const info: TemplateInfo = { printer: "?", nozzleMm: null, layerMm: null, filament: "?", bed: "?", maxDiameterMm: 250, warnings: [] };
   if (cfg) {
     const d = JSON.parse(strFromU8(cfg)) as Record<string, unknown>;
     const first = (v: unknown) => (Array.isArray(v) ? String(v[0]) : v === undefined ? "?" : String(v));
@@ -20,7 +23,10 @@ export function templateInfo(bytes: Uint8Array): TemplateInfo {
     info.filament = first(d.filament_type);
     info.bed = first(d.curr_bed_type);
   }
-  if (!Object.keys(entries).some((n) => /^Metadata\/plate_\d+\.gcode$/.test(n))) {
+  const gcodeName = Object.keys(entries).find((n) => /^Metadata\/plate_\d+\.gcode$/.test(n));
+  const printer = gcodeName ? printerFromGcode(strFromU8(entries[gcodeName])) : null;
+  if (printer) info.maxDiameterMm = maxDiscMm(printer);
+  if (!gcodeName) {
     info.warnings.push('That is not a sliced file. In Bambu Studio choose Export > "Export plate sliced file".');
   }
   if (info.nozzleMm !== null && Math.abs(info.nozzleMm - 0.4) > 0.001) {

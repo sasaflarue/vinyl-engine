@@ -33,11 +33,11 @@ describe("splitGcode", () => {
   });
   it("grows the bed probing area from the cube's bounding box to the disc's", () => {
     const header = "G28\n    G29 A X123 Y123 I10 J10\n    M400\n";
-    const out = patchLevelingArea(header, 128, 128, 125, 256);
+    const out = patchLevelingArea(header, 128, 128, 125, [0, 0, 256, 256]);
     expect(out).toContain("    G29 A X0 Y0 I256 J256");
-    const small = patchLevelingArea(header, 128, 128, 85, 256);
+    const small = patchLevelingArea(header, 128, 128, 85, [0, 0, 256, 256]);
     expect(small).toContain("G29 A X38 Y38 I180 J180");
-    expect(patchLevelingArea("G28\n", 128, 128, 85, 256)).toBe("G28\n"); // no G29 means no change
+    expect(patchLevelingArea("G28\n", 128, 128, 85, [0, 0, 256, 256])).toBe("G28\n"); // no G29 means no change
   });
   it("throws with a hint when markers are missing", () => {
     expect(() => splitGcode("G28\nG1 X1\n")).toThrow(/CHANGE_LAYER/);
